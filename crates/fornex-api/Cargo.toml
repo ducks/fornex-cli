@@ -1,0 +1,16 @@
+[package]
+name = "fornex-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde.workspace = true
+serde_json.workspace = true
+secrecy.workspace = true
+thiserror = "2"
+
+[dev-dependencies]
+wiremock = "0.6"
+tokio.workspace = true

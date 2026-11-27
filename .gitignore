@@ -1,0 +1,8 @@
+/target
+/result
+/result-*
+.env
+*.har
+*credentials*.json
+*session*.json
+*cookies*
