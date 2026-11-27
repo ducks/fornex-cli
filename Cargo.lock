@@ -274,6 +274,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
