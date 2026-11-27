@@ -1,6 +1,6 @@
 # fornex-cli
 
-Independent Rust CLI for Fornex, generated with `~/dev/cli-anything` and extended
+Unofficial Rust CLI for Fornex, generated with `~/dev/cli-anything` and extended
 with typed public-API operations. No runtime dependency on the generator.
 
 ## Install and authenticate
@@ -39,6 +39,34 @@ registered through the dashboard; this version lists them but does not upload.
 
 All commands accept `--json`, producing `{schema_version:1, kind, data}`.
 Default output is readable, pretty-printed JSON. Diagnostics go to stderr.
+
+## Start, stop, and reboot a VPS
+
+Preview an operation locally; previews do not read credentials or contact Fornex:
+
+```sh
+fornex-cli vps start 34-1234 --dry-run
+fornex-cli vps stop 34-1234 --dry-run
+fornex-cli vps reboot 34-1234 --dry-run
+```
+
+Omitting both `--dry-run` and `--execute` also previews. To submit:
+
+```sh
+fornex-cli vps reboot 34-1234 --execute --journal ~/fornex-reboot-34-1234.jsonl
+```
+
+The CLI reads order details and power status, displays the target and effect,
+and requires the exact confirmation `REBOOT 34-1234` (or `START` / `STOP`).
+Stop and reboot interrupt running services. Reboot uses Fornex's `restart`
+endpoint. There is no hard-reset command.
+
+A private recovery journal is persisted before submission. The result contains
+the provider's job ID, time, completion flag, state, and action. Acceptance is
+not proof of completion; check `fornex-cli vps status 34-1234` afterward.
+An error job exits unsuccessfully. After a timeout or other ambiguous failure,
+inspect VPS status and the journal before retrying. Commands do not retry or
+poll automatically. Each execution needs a new journal path.
 
 ## Request API provisioning permission
 

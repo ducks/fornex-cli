@@ -68,3 +68,29 @@ fn credential_entry_refuses_noninteractive_input() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("interactive terminal"));
 }
+
+#[test]
+fn power_preview_and_execution_guards() {
+    for action in ["start", "stop", "reboot"] {
+        for flags in [vec![], vec!["--dry-run"]] {
+            let mut args = vec!["vps", action, "34-1", "--json"];
+            args.extend(flags);
+            let result = run(&args);
+            assert!(result.status.success());
+            let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(value["data"]["submitted"], false);
+            assert_eq!(value["data"]["action"], action);
+        }
+        let result = run(&["vps", action, "34-1", "--execute"]);
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--journal"));
+        let result = run(&["vps", action, "34-1", "--execute", "--journal", "/unused"]);
+        assert!(String::from_utf8_lossy(&result.stderr).contains("interactive terminal"));
+        for args in [
+            vec!["vps", action, "../bad"],
+            vec!["vps", action, "34-1", "--dry-run", "--execute"],
+            vec!["vps", action, "34-1", "--journal", "/unused"],
+        ] {
+            assert!(!run(&args).status.success());
+        }
+    }
+}
