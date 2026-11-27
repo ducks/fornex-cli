@@ -27,6 +27,9 @@ GETs have no intended remote mutation. Selected output fields only are retained.
 | Order list | GET `/orders/` | page, page_size=100 | count, results; next retained internally only for has_more |
 | Order detail | GET `/orders/{id}/` | validated NN-NNN ID | id, name, tariff, status, nullable hostname/IPs, cost_month |
 | Power status | GET `/vps/{id}/status/` | validated NN-NNN ID | status string |
+| Start VPS | POST `/vps/{id}/start/` | validated NN-NNN ID, no body | pk, time, completed, job_state, job_action |
+| Stop VPS | POST `/vps/{id}/stop/` | validated NN-NNN ID, no body | same selected VpsLogEntry fields |
+| Reboot VPS | POST `/vps/{id}/restart/` | validated NN-NNN ID, no body | same selected VpsLogEntry fields |
 | Purchase VPS | POST `/orders/vps/` | name (1–25 chars), tariff, template, location, term, ssh_keys | order_id |
 | Request permission | POST `/tickets/ticket/` | fixed subject and message; default priority | id, status |
 
@@ -60,3 +63,20 @@ errors. Unknown: live schema drift, rate limits, taxes, currency/term discounts,
 location/template compatibility, account API permissions, error semantics and
 idempotency. Error bodies are suppressed. Any submitted mutation failure is
 conservatively reported as potentially ambiguous; reconcile before resubmitting.
+
+## Power operation evidence
+
+The official API documentation above was consulted again on 2026-11-27.
+All three power POSTs document HTTP 200 with VpsLogEntry and no request body.
+The CLI's reboot maps to restart, not hard_reset. Stop and reboot interrupt
+services; no stronger guarantee about graceful shutdown is inferred.
+Job states documented are ready/error/done; completed is a separate boolean.
+The client preserves both and does not infer completion from HTTP success.
+Free-form note/action text and user identifiers are omitted from exported jobs.
+
+Power commands inspect order details and status before interactive confirmation
+and persist a private journal before POST. Mock tests cover all three paths,
+Api-Key auth, empty bodies, pending jobs, field filtering, invalid IDs, and
+single-attempt failures including redirects and rate limiting. CLI tests cover
+credential-free preview, conflicting flags, missing journals, and refusal of
+noninteractive execution. No live server was started, stopped, or rebooted.

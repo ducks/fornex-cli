@@ -1,7 +1,7 @@
 mod credentials;
 mod output;
 mod purchase;
-use clap::{Parser, Subcommand};
+use clap::{Args as ClapArgs, Parser, Subcommand};
 use fornex_api::Client;
 use secrecy::SecretString;
 use std::{io::IsTerminal, path::PathBuf};
@@ -55,8 +55,27 @@ enum AccountCommand {
     Info,
     Balance,
 }
+#[derive(ClapArgs)]
+struct PowerArgs {
+    order_id: String,
+    /// Preview locally without credentials or network (also the default).
+    #[arg(long, conflicts_with = "execute")]
+    dry_run: bool,
+    /// Inspect the server, confirm interactively, then submit.
+    #[arg(long)]
+    execute: bool,
+    /// New recovery journal, required when executing.
+    #[arg(long, requires = "execute")]
+    journal: Option<PathBuf>,
+}
 #[derive(Subcommand)]
 enum VpsCommand {
+    /// Start a VPS; previews unless --execute is supplied.
+    Start(PowerArgs),
+    /// Stop a VPS, interrupting its services; previews by default.
+    Stop(PowerArgs),
+    /// Reboot a VPS, interrupting its services; previews by default.
+    Reboot(PowerArgs),
     Plans,
     Locations,
     Templates,
@@ -163,6 +182,15 @@ async fn run(args: Args) -> Result<(), String> {
             credentials::store(&key)?;
             show(json, "auth", &account)
         }
+        Commands::Vps {
+            command: VpsCommand::Start(options),
+        } => power(json, options, fornex_api::PowerAction::Start).await,
+        Commands::Vps {
+            command: VpsCommand::Stop(options),
+        } => power(json, options, fornex_api::PowerAction::Stop).await,
+        Commands::Vps {
+            command: VpsCommand::Reboot(options),
+        } => power(json, options, fornex_api::PowerAction::Reboot).await,
         Commands::Vps {
             command: VpsCommand::RequestPermission { send, journal },
         } => {
@@ -355,6 +383,89 @@ async fn run(args: Args) -> Result<(), String> {
             }
         }
     }
+}
+async fn power(
+    json: bool,
+    options: PowerArgs,
+    action: fornex_api::PowerAction,
+) -> Result<(), String> {
+    fornex_api::validate_order_id(&options.order_id).map_err(err)?;
+    let effect = match action {
+        fornex_api::PowerAction::Start => "Start the virtual server.",
+        fornex_api::PowerAction::Stop => {
+            "Stop the virtual server; running services will be interrupted."
+        }
+        fornex_api::PowerAction::Reboot => {
+            "Restart the virtual server; running services will be interrupted."
+        }
+    };
+    if !options.execute {
+        return show(
+            json,
+            "power_preview",
+            &serde_json::json!({
+                "order_id": options.order_id, "action": action, "effect": effect, "submitted": false
+            }),
+        );
+    }
+    let journal = options
+        .journal
+        .ok_or("--execute requires --journal PATH for recovery")?;
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return Err(
+            "Submission requires an interactive terminal; use preview for automation".into(),
+        );
+    }
+    let key = credentials::load()?;
+    let client = Client::new().map_err(err)?;
+    let order = client.order(&key, &options.order_id).await.map_err(err)?;
+    if order.id != options.order_id {
+        return Err("Provider returned a different order; nothing submitted".into());
+    }
+    let status = client.status(&key, &options.order_id).await.map_err(err)?;
+    eprintln!(
+        "Order: {} ({})\nPower status: {}\n{}",
+        output::terminal(&order.id),
+        output::terminal(&order.name),
+        output::terminal(&status.status),
+        effect
+    );
+    purchase::confirm(&format!(
+        "{} {}",
+        action.name().to_uppercase(),
+        options.order_id
+    ))?;
+    let mut log = purchase::Journal::begin(
+        &journal,
+        &serde_json::json!({
+            "operation": "vps_power", "action": action, "order": order, "status_before": status
+        }),
+    )?;
+    let result = client
+        .power(&key, &options.order_id, action)
+        .await
+        .map_err(|e| {
+            format!(
+                "{e}. Outcome may be unknown; check VPS status and reconcile {} before retrying.",
+                journal.display()
+            )
+        })?;
+    log.finish(&result)?;
+    show(
+        json,
+        "power_job",
+        &serde_json::json!({"order_id": options.order_id, "action": action, "job": result}),
+    )?;
+    if result.job_state == "error" {
+        return Err(
+            "Fornex reported a failed power job; inspect VPS status before retrying".into(),
+        );
+    }
+    eprintln!(
+        "Request accepted. Check vps status {}; acceptance does not guarantee completion.",
+        options.order_id
+    );
+    Ok(())
 }
 fn err(e: fornex_api::Error) -> String {
     e.to_string()

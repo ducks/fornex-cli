@@ -159,6 +159,38 @@ pub struct SshKey {
 pub struct Status {
     pub status: String,
 }
+/// Power operations use fixed provider paths; reboot maps to restart.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerAction {
+    Start,
+    Stop,
+    Reboot,
+}
+impl PowerAction {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Reboot => "reboot",
+        }
+    }
+    fn endpoint(self) -> &'static str {
+        match self {
+            Self::Reboot => "restart",
+            _ => self.name(),
+        }
+    }
+}
+/// Selected fields only: omit free-form notes and user identifiers.
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+pub struct PowerJob {
+    pub pk: u64,
+    pub time: String,
+    pub completed: bool,
+    pub job_state: String,
+    pub job_action: String,
+}
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub struct Order {
     pub id: String,
@@ -267,6 +299,23 @@ impl Client {
         validate_order_id(id)?;
         self.get_json(&format!("/api/vps/{id}/status/"), Some(key))
             .await
+    }
+    /// Caller must inspect the target, confirm the effect, and journal before submission.
+    /// Acceptance does not imply completion. Never automatically retry.
+    pub async fn power(
+        &self,
+        key: &SecretString,
+        id: &str,
+        action: PowerAction,
+    ) -> Result<PowerJob, Error> {
+        validate_order_id(id)?;
+        self.request(
+            reqwest::Method::POST,
+            &format!("/api/vps/{id}/{}/", action.endpoint()),
+            Some(key),
+            None,
+        )
+        .await
     }
     /// Charges the account. The caller must review price, confirm, and journal first.
     /// No retries; any error after submission requires reconciliation.
@@ -523,6 +572,55 @@ mod provider_tests {
                 .await;
             let error = client.create(&key(), &request()).await.unwrap_err();
             assert!(!error.to_string().contains("private-secret"));
+        }
+    }
+    #[tokio::test]
+    async fn power_paths_jobs_and_failures() {
+        for (action, endpoint) in [
+            (PowerAction::Start, "start"),
+            (PowerAction::Stop, "stop"),
+            (PowerAction::Reboot, "restart"),
+        ] {
+            let server = MockServer::start().await;
+            let client = Client::build(&server.uri()).unwrap();
+            Mock::given(method("POST"))
+                .and(path(format!("/api/vps/34-1/{endpoint}/")))
+                .and(header("authorization", "Api-Key synthetic-key"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "pk": 7, "time": "2026-11-27T12:00:00Z", "completed": false,
+                    "job_state": "ready", "job_action": endpoint, "user": "private", "note": "private"
+                }))).expect(1).mount(&server).await;
+            let job = client.power(&key(), "34-1", action).await.unwrap();
+            assert!(!job.completed);
+            assert_eq!(job.job_state, "ready");
+            assert!(!serde_json::to_string(&job).unwrap().contains("private"));
+            assert!(server.received_requests().await.unwrap()[0].body.is_empty());
+            server.verify().await;
+            for status in [302, 403, 429, 500, 503] {
+                server.reset().await;
+                Mock::given(method("POST"))
+                    .respond_with(ResponseTemplate::new(status).set_body_string("private"))
+                    .expect(1)
+                    .mount(&server)
+                    .await;
+                assert!(
+                    !client
+                        .power(&key(), "34-1", action)
+                        .await
+                        .unwrap_err()
+                        .to_string()
+                        .contains("private")
+                );
+                server.verify().await;
+            }
+            server.reset().await;
+            for id in ["../bad", "34-1/stop", "34-1?x=y"] {
+                assert!(matches!(
+                    client.power(&key(), id, action).await,
+                    Err(Error::Input)
+                ));
+            }
+            assert!(server.received_requests().await.unwrap().is_empty());
         }
     }
     #[tokio::test]

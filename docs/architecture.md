@@ -23,5 +23,5 @@ quote validation and recovery journals. No generator runtime dependency.
 - Ticket submission is separate from purchase and does not claim permission granted.
 
 Future work: live verification with authorized local credentials; provider-backed
-quotes if available; credential profiles; SSH key registration; lifecycle controls.
+quotes if available; credential profiles; SSH key registration; further lifecycle controls.
 Each needs its own verified protocol and appropriate tests before exposure.
